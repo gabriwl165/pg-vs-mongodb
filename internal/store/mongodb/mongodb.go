@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/gabriwl165/pg-vs-mongodb/internal/items"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -39,6 +40,11 @@ func Open(ctx context.Context, uri, name string) (*Repository, error) {
 }
 
 func clientOptions(uri string) (*options.ClientOptions, error) {
+	// ApplyURI resolves SRV records synchronously without the startup context.
+	// Reject unsupported schemes before handing the URI to the driver.
+	if !strings.HasPrefix(uri, "mongodb://") {
+		return nil, errors.New("MONGO_URI must use direct mongodb:// endpoints; SRV URIs are not supported")
+	}
 	opts := options.Client().ApplyURI(uri)
 	if err := opts.Validate(); err != nil {
 		return nil, err
