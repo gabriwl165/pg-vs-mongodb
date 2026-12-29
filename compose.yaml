@@ -2,6 +2,8 @@ x-items: &items
   image: items-crud:local
   build: .
   restart: on-failure
+  # Allow HTTP drain (10s), MongoDB disconnect (3s), and telemetry flush (8s).
+  stop_grace_period: 25s
 
 x-items-env: &items-env
   OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4317

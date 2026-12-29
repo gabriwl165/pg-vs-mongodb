@@ -17,6 +17,7 @@ import (
 	"github.com/gabriwl165/pg-vs-mongodb/internal/store/mongodb"
 	"github.com/gabriwl165/pg-vs-mongodb/internal/store/postgres"
 	"github.com/gabriwl165/pg-vs-mongodb/internal/telemetry"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func main() {
@@ -54,6 +55,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	case "postgres":
 		db, err := postgres.Open(startup, cfg.PostgresDSN)
 		if err != nil {
+			var parseError *pgconn.ParseConfigError
+			if errors.As(err, &parseError) {
+				// Parser errors may retain credentials even after driver redaction.
+				return errors.New("initialize PostgreSQL: invalid POSTGRES_DSN")
+			}
 			return fmt.Errorf("initialize PostgreSQL: %w", err)
 		}
 		defer db.Close()

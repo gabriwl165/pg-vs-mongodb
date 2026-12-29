@@ -121,7 +121,7 @@ components:
   requestBodies:
     Fields:
       required: true
-      description: One JSON object in a body up to 32 KiB.
+      description: One JSON object in a body up to 32 KiB. Member names are case-sensitive; unknown and duplicate members are rejected.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Fields'}

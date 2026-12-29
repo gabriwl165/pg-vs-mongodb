@@ -17,15 +17,19 @@ const knownID = "0123456789abcdef0123456789abcdef"
 
 type stub struct {
 	items.Repository
-	item items.Item
-	err  error
+	item       items.Item
+	err        error
+	listCalls  int
+	writeCalls int
 }
 
 func (s *stub) Create(_ context.Context, fields items.Fields) (items.Item, error) {
+	s.writeCalls++
 	s.item.Fields = fields
 	return s.item, s.err
 }
 func (s *stub) List(_ context.Context, after string, limit int) ([]items.Item, error) {
+	s.listCalls++
 	if after == knownID {
 		return nil, s.err
 	}
@@ -33,8 +37,94 @@ func (s *stub) List(_ context.Context, after string, limit int) ([]items.Item, e
 }
 func (s *stub) Get(context.Context, string) (items.Item, error) { return s.item, s.err }
 func (s *stub) Update(_ context.Context, _ string, fields items.Fields) (items.Item, error) {
+	s.writeCalls++
 	s.item.Fields = fields
 	return s.item, s.err
+}
+
+func TestPaginationValidation(t *testing.T) {
+	for _, tt := range []struct {
+		query  string
+		status int
+	}{
+		{"", 200},
+		{"?limit=1", 200},
+		{"?after=" + knownID, 200},
+		{"?limit=%ZZ", 400},
+		{"?after=%ZZ", 400},
+		{"?%ZZ=value", 400},
+		{"?limit=1;after=" + knownID, 400},
+		{"?limit=", 400},
+		{"?limit", 400},
+		{"?after=", 400},
+		{"?after", 400},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			repo := &stub{item: items.Item{ID: knownID}}
+			response := httptest.NewRecorder()
+			New(repo, slog.New(slog.NewTextHandler(io.Discard, nil))).ServeHTTP(response,
+				httptest.NewRequest("GET", "/items"+tt.query, nil))
+			if response.Code != tt.status {
+				t.Fatalf("HTTP %d %s, want %d", response.Code, response.Body, tt.status)
+			}
+			wantCalls := 0
+			if tt.status == 200 {
+				wantCalls = 1
+			}
+			if repo.listCalls != wantCalls {
+				t.Fatalf("List called %d times, want %d", repo.listCalls, wantCalls)
+			}
+		})
+	}
+}
+
+func TestJSONMemberValidation(t *testing.T) {
+	for _, method := range []string{"POST", "PUT"} {
+		for _, tt := range []struct {
+			name, body string
+			valid      bool
+		}{
+			{"lowercase", `{"name":"Notebook","description":"A5"}`, true},
+			{"optional description", `{"name":"Notebook"}`, true},
+			{"null description", `{"name":"Notebook","description":null}`, true},
+			{"escaped member", `{"\u006eame":"Notebook"}`, true},
+			{"capitalized name", `{"Name":"Notebook"}`, false},
+			{"capitalized description", `{"name":"Notebook","Description":"A5"}`, false},
+			{"uppercase name", `{"NAME":"Notebook"}`, false},
+			{"duplicate name", `{"name":"First","name":"Second"}`, false},
+			{"duplicate description", `{"name":"Notebook","description":"A5","description":"A4"}`, false},
+			{"escaped duplicate", `{"name":"First","\u006eame":"Second"}`, false},
+			{"unknown member", `{"name":"Notebook","color":"red"}`, false},
+			{"top level null", `null`, false},
+			{"top level array", `[]`, false},
+			{"trailing value", `{"name":"Notebook"} {}`, false},
+			{"incomplete object", `{"name":"Notebook"`, false},
+			{"wrong value type", `{"name":"Notebook","description":42}`, false},
+		} {
+			t.Run(method+"/"+tt.name, func(t *testing.T) {
+				repo := &stub{item: items.Item{ID: knownID}}
+				path := "/items"
+				if method == "PUT" {
+					path += "/" + knownID
+				}
+				request := httptest.NewRequest(method, path, strings.NewReader(tt.body))
+				request.Header.Set("Content-Type", "application/json")
+				response := httptest.NewRecorder()
+				New(repo, slog.New(slog.NewTextHandler(io.Discard, nil))).ServeHTTP(response, request)
+				wantStatus, wantWrites := 400, 0
+				if tt.valid {
+					wantStatus, wantWrites = 200, 1
+					if method == "POST" {
+						wantStatus = 201
+					}
+				}
+				if response.Code != wantStatus || repo.writeCalls != wantWrites {
+					t.Fatalf("HTTP %d, writes %d: %s; want HTTP %d, writes %d",
+						response.Code, repo.writeCalls, response.Body, wantStatus, wantWrites)
+				}
+			})
+		}
+	}
 }
 func (s *stub) Delete(context.Context, string) error { return s.err }
 func (s *stub) Ping(context.Context) error           { return s.err }

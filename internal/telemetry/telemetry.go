@@ -40,6 +40,10 @@ func Setup(ctx context.Context, backend string) (func(context.Context) error, er
 	otel.SetTracerProvider(traces)
 	otel.SetMeterProvider(metrics)
 	return func(ctx context.Context) error {
-		return errors.Join(metrics.Shutdown(ctx), traces.Shutdown(ctx))
+		// A slow exporter must not consume the other signal's flush deadline.
+		metricErr := make(chan error, 1)
+		go func() { metricErr <- metrics.Shutdown(ctx) }()
+		traceErr := traces.Shutdown(ctx)
+		return errors.Join(<-metricErr, traceErr)
 	}, nil
 }

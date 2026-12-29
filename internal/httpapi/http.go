@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -71,7 +72,11 @@ func (h handler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) list(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		problem(w, http.StatusBadRequest, "invalid query parameters")
+		return
+	}
 	after := query.Get("after")
 	limit := 20
 	if query.Has("limit") {
@@ -82,7 +87,7 @@ func (h handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = value
 	}
-	if after != "" && !validID(after) {
+	if query.Has("after") && !validID(after) {
 		problem(w, http.StatusBadRequest, "invalid cursor")
 		return
 	}
@@ -166,10 +171,7 @@ func decode(w http.ResponseWriter, r *http.Request) (items.Fields, bool) {
 		return fields, false
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	decoder.DisallowUnknownFields()
-	// A pointer distinguishes a JSON object from null.
-	var body *items.Fields
-	err = decoder.Decode(&body)
+	body, err := readFields(decoder)
 	if err == nil {
 		if extra := decoder.Decode(new(any)); extra != io.EOF {
 			if extra == nil {
@@ -196,6 +198,45 @@ func decode(w http.ResponseWriter, r *http.Request) (items.Fields, bool) {
 		}
 	}
 	return fields, false
+}
+
+func readFields(decoder *json.Decoder) (*items.Fields, error) {
+	opening, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	if opening != json.Delim('{') {
+		return nil, errors.New("expected JSON object")
+	}
+	var fields items.Fields
+	seen := make(map[string]bool, 2)
+	for decoder.More() {
+		member, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := member.(string)
+		if !ok || seen[key] {
+			return nil, errors.New("invalid or duplicate JSON member")
+		}
+		seen[key] = true
+		// Decode member values individually to enforce literal schema names.
+		switch key {
+		case "name":
+			err = decoder.Decode(&fields.Name)
+		case "description":
+			err = decoder.Decode(&fields.Description)
+		default:
+			return nil, errors.New("unknown JSON member")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	return &fields, nil
 }
 
 func validID(id string) bool {

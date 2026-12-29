@@ -25,7 +25,7 @@ The application applies its embedded PostgreSQL schema in a transaction at start
 
 ## CRUD
 
-An item has a generated lowercase hexadecimal ID, a name, an optional description, and UTC timestamps with millisecond precision. Create and full replacement accept one JSON object up to 32 KiB. The trimmed name must contain 1–100 characters and the description can contain up to 1,000. Both fields reject NUL. A replacement clears the description when omitted.
+An item has a generated lowercase hexadecimal ID, a name, an optional description, and UTC timestamps with millisecond precision. Create and full replacement accept one JSON object up to 32 KiB. Member names must be lowercase `name` and `description`; unknown or duplicate members are rejected. The trimmed name must contain 1–100 characters and the description can contain up to 1,000. Both fields reject NUL. A replacement clears the description when omitted.
 
 ```sh
 # Use port 8081 to run the same examples against MongoDB.
@@ -43,7 +43,7 @@ curl -i -X PUT "$api/items/$id" -H 'Content-Type: application/json' \
 curl -i -X DELETE "$api/items/$id"
 ```
 
-Create returns `201` with a `Location` header. List, get, and replace return `200`. Delete returns `204`. Get, replace, and delete return `404` for a missing item. Lists are ordered by ID, default to 20 items, and accept limits from 1 to 100. When a response contains `next_cursor`, pass it as `after` on the next request. See [the OpenAPI contract](api/openapi.yaml) for response shapes and errors.
+Create returns `201` with a `Location` header. List, get, and replace return `200`. Delete returns `204`. Get, replace, and delete return `404` for a missing item. Lists are ordered by ID, default to 20 items, and accept limits from 1 to 100. When a response contains `next_cursor`, pass it as `after` on the next request. Omit `after` for the first page; explicitly empty cursors and malformed query parameters return `400`. See [the OpenAPI contract](api/openapi.yaml) for response shapes and errors.
 
 ## Run or test with Go
 
