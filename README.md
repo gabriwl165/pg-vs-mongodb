@@ -54,7 +54,7 @@ Build with Go 1.27.5. The Go module and sum files pin dependencies, and Compose 
 | `HTTP_ADDR` | `:8080` |
 | `DB_BACKEND` | `postgres`. Also accepts `mongodb`. |
 | `POSTGRES_DSN` | Required with `postgres`. |
-| `MONGO_URI` | Required with `mongodb`. |
+| `MONGO_URI` | Required with `mongodb`. Writes must be acknowledged; `w=0` is rejected. Other acknowledged write settings are preserved. |
 | `MONGO_DATABASE` | `items`. |
 | `OTEL_SERVICE_NAME` | `items-postgres` or `items-mongodb` according to backend. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP gRPC endpoint, set to `http://collector:4317` in Compose. The exporter defaults to localhost with TLS. |

@@ -18,7 +18,11 @@ type Repository struct {
 var _ items.Repository = (*Repository)(nil)
 
 func Open(ctx context.Context, uri, name string) (*Repository, error) {
-	client, err := mongo.Connect(options.Client().ApplyURI(uri))
+	opts, err := clientOptions(uri)
+	if err != nil {
+		return nil, err
+	}
+	client, err := mongo.Connect(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -32,6 +36,17 @@ func Open(ctx context.Context, uri, name string) (*Repository, error) {
 		}
 	}
 	return &Repository{client: client, collection: database.Collection("items")}, nil
+}
+
+func clientOptions(uri string) (*options.ClientOptions, error) {
+	opts := options.Client().ApplyURI(uri)
+	if err := opts.Validate(); err != nil {
+		return nil, err
+	}
+	if !opts.WriteConcern.Acknowledged() {
+		return nil, errors.New("MONGO_URI must use acknowledged writes")
+	}
+	return opts, nil
 }
 
 func (r *Repository) Close(ctx context.Context) error { return r.client.Disconnect(ctx) }
