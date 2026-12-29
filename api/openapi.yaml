@@ -1,0 +1,142 @@
+openapi: 3.1.0
+info:
+  title: Items API
+  version: 1.0.0
+servers:
+  - url: http://127.0.0.1:8080
+    description: PostgreSQL instance
+  - url: http://127.0.0.1:8081
+    description: MongoDB instance
+paths:
+  /healthz:
+    get:
+      operationId: liveness
+      responses:
+        '204': {description: Process is serving HTTP}
+  /readyz:
+    get:
+      operationId: readiness
+      responses:
+        '204': {description: Database is reachable}
+        '503': {$ref: '#/components/responses/Error'}
+  /items:
+    get:
+      operationId: listItems
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - name: after
+          in: query
+          description: Exclusive cursor returned by the previous page.
+          schema: {$ref: '#/components/schemas/ID'}
+      responses:
+        '200':
+          description: Items in ascending ID order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Item'}
+                  next_cursor: {$ref: '#/components/schemas/ID'}
+        '400': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createItem
+      requestBody: {$ref: '#/components/requestBodies/Fields'}
+      responses:
+        '201':
+          description: Created item
+          headers:
+            Location:
+              schema: {type: string, format: uri-reference}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Item'}
+        '400': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+  /items/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/ID'}
+    get:
+      operationId: getItem
+      responses:
+        '200': {$ref: '#/components/responses/Item'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+    put:
+      operationId: replaceItem
+      requestBody: {$ref: '#/components/requestBodies/Fields'}
+      responses:
+        '200': {$ref: '#/components/responses/Item'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: deleteItem
+      responses:
+        '204': {description: Item deleted}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+components:
+  schemas:
+    ID:
+      type: string
+      pattern: '^[0-9a-f]{32}$'
+    Fields:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Trimmed before validation. The result must contain at most 100 characters and no NUL.
+        description:
+          type: [string, 'null']
+          maxLength: 1000
+          description: Omitted or null becomes an empty string. NUL is invalid.
+    Item:
+      type: object
+      required: [id, name, description, created_at, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/ID'}
+        name: {type: string, minLength: 1, maxLength: 100}
+        description: {type: string, maxLength: 1000}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+  requestBodies:
+    Fields:
+      required: true
+      description: One JSON object in a body up to 32 KiB. Member names are case-sensitive; unknown and duplicate members are rejected.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Fields'}
+  responses:
+    Item:
+      description: Item
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Item'}
+    Error:
+      description: Request or database error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: {type: string}

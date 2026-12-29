@@ -1,0 +1,47 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+  postgresql:
+    endpoint: ${env:POSTGRES_ENDPOINT}
+    transport: tcp
+    username: items
+    password: items
+    databases: [items]
+    collection_interval: 5s
+    tls:
+      insecure: true
+  mongodb:
+    direct_connection: true
+    hosts:
+      - endpoint: ${env:MONGODB_ENDPOINT}
+    collection_interval: 5s
+    tls:
+      insecure: true
+
+processors:
+  batch:
+    timeout: 1s
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:9464
+    namespace: items_stack
+    resource_to_telemetry_conversion:
+      enabled: true
+  otlp/tempo:
+    endpoint: ${env:TEMPO_OTLP_ENDPOINT}
+    tls:
+      insecure: true
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp, postgresql, mongodb]
+      processors: [batch]
+      exporters: [prometheus]
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/tempo]
