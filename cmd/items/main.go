@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -24,14 +25,29 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := run(ctx, logger); err != nil {
+	if err := run(ctx, logger, os.Args[1:]); err != nil {
 		logger.Error("items service stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, logger *slog.Logger) error {
-	cfg, err := config.Load()
+func run(ctx context.Context, logger *slog.Logger, args []string) error {
+	var backend *string
+	flags := flag.NewFlagSet("items", flag.ContinueOnError)
+	flags.Func("backend", "database `backend` (postgres or mongodb)", func(value string) error {
+		backend = &value
+		return nil
+	})
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected positional arguments")
+	}
+	cfg, err := config.Load(backend)
 	if err != nil {
 		return err
 	}

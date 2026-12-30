@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 func TestMainRejectsInvalidPostgresDSN(t *testing.T) {
 	if os.Getenv("ITEMS_STARTUP_TEST") == "1" {
+		os.Args = os.Args[:1]
 		main()
 		return
 	}
@@ -42,6 +45,35 @@ func TestMainRejectsInvalidPostgresDSN(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), "invalid POSTGRES_DSN") {
 				t.Fatalf("missing safe configuration diagnostic: %s", stderr.String())
+			}
+		})
+	}
+}
+
+func TestRunSelectsBackend(t *testing.T) {
+	for _, tt := range []struct {
+		name, env, arg, wantError string
+	}{
+		{"default", "", "", "POSTGRES_DSN is required"},
+		{"environment", "mongodb", "", "MONGO_URI is required"},
+		{"invalid environment", "sqlite", "", "DB_BACKEND must be postgres or mongodb"},
+		{"flag selects PostgreSQL", "mongodb", "--backend=postgres", "POSTGRES_DSN is required"},
+		{"flag selects MongoDB", "postgres", "--backend=mongodb", "MONGO_URI is required"},
+		{"flag overrides invalid environment", "sqlite", "--backend=mongodb", "MONGO_URI is required"},
+		{"invalid flag", "postgres", "--backend=sqlite", "--backend must be postgres or mongodb"},
+		{"empty flag", "postgres", "--backend=", "--backend must be postgres or mongodb"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DB_BACKEND", tt.env)
+			t.Setenv("POSTGRES_DSN", "")
+			t.Setenv("MONGO_URI", "")
+			var args []string
+			if tt.arg != "" {
+				args = append(args, tt.arg)
+			}
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			if err := run(t.Context(), logger, args); err == nil || err.Error() != tt.wantError {
+				t.Fatalf("run error = %v, want %q", err, tt.wantError)
 			}
 		})
 	}
