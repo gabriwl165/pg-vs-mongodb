@@ -4,12 +4,14 @@ A Go 1.27 HTTP CRUD API for items. Two instances of the same binary run side by 
 
 ## Run locally
 
-With Docker and Docker Compose v2, run:
+The local stack requires Make, Docker, and Docker Compose v2.
 
 ```sh
-docker compose up --build -d --wait
+make run
 python3 scripts/smoke.py
 ```
+
+`make run` builds and starts the full Compose stack in the background with `docker compose up --build -d --wait`. The smoke check uses Python 3 and waits for both APIs to become ready.
 
 | Service | Local address |
 | --- | --- |
@@ -47,7 +49,15 @@ Create returns `201` with a `Location` header. List, get, and replace return `20
 
 ## Run or test with Go
 
-Build with Go 1.27.5. The Go module and sum files pin dependencies, and Compose pins the service images by digest. To run either API outside Compose, start its database and set the corresponding connection variable.
+Installing the `items` executable from this checkout requires Make and Go 1.27.5.
+
+```sh
+make install
+```
+
+Go installs the binary to `GOBIN` if set, otherwise to `GOPATH/bin` (`$HOME/go/bin` by default). Installation does not require a running database or observability stack.
+
+The Go module and sum files pin dependencies, and Compose pins the service images by digest. To run either API outside Compose, start its database and set the corresponding connection variable.
 
 | Variable | Default or meaning |
 | --- | --- |
