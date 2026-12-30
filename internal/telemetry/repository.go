@@ -13,6 +13,22 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+const databaseScope = "github.com/gabriwl165/pg-vs-mongodb/internal/items"
+
+// CheckConnection traces a startup ping using the caller's deadline.
+func CheckConnection(ctx context.Context, system string, ping func(context.Context) error) error {
+	ctx, span := otel.Tracer(databaseScope).Start(ctx, "db.connect", trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(attribute.String("db.system", system), attribute.String("db.system.name", system)))
+	defer span.End()
+
+	err := ping(ctx)
+	if err != nil {
+		span.SetStatus(codes.Error, "database connection failed")
+		span.SetAttributes(attribute.String("error.type", "database_error"))
+	}
+	return err
+}
+
 type Repository struct {
 	repo     items.Repository
 	system   string
@@ -21,15 +37,14 @@ type Repository struct {
 }
 
 func Observe(repo items.Repository, system string) (*Repository, error) {
-	const scope = "github.com/gabriwl165/pg-vs-mongodb/internal/items"
-	duration, err := otel.Meter(scope).Float64Histogram("db.client.operation.duration",
+	duration, err := otel.Meter(databaseScope).Float64Histogram("db.client.operation.duration",
 		metric.WithUnit("s"),
 		metric.WithDescription("Elapsed time around an item repository database call, including driver work."),
 		metric.WithExplicitBucketBoundaries(.001, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10))
 	if err != nil {
 		return nil, err
 	}
-	return &Repository{repo: repo, system: system, tracer: otel.Tracer(scope), duration: duration}, nil
+	return &Repository{repo: repo, system: system, tracer: otel.Tracer(databaseScope), duration: duration}, nil
 }
 
 func (r *Repository) start(ctx context.Context, operation string) (context.Context, func(error)) {

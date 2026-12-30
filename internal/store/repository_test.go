@@ -17,7 +17,70 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
+
+func TestStartupConnectionSpanOnExpiredDeadline(t *testing.T) {
+	for _, backend := range []struct {
+		system string
+		open   func(context.Context) error
+	}{
+		{"postgresql", func(ctx context.Context) error {
+			_, err := postgres.Open(ctx, "postgres://items:synthetic-password@127.0.0.1:1/items?sslmode=disable")
+			return err
+		}},
+		{"mongodb", func(ctx context.Context) error {
+			_, err := mongodb.Open(ctx, "mongodb://items:synthetic-password@127.0.0.1:1/items", "items")
+			return err
+		}},
+	} {
+		t.Run(backend.system, func(t *testing.T) {
+			recorder := tracetest.NewSpanRecorder()
+			original := otel.GetTracerProvider()
+			otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+			t.Cleanup(func() { otel.SetTracerProvider(original) })
+
+			ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+			defer cancel()
+			if err := backend.open(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Open error = %v, want startup deadline exceeded", err)
+			}
+			spans := recorder.Ended()
+			if len(spans) != 1 {
+				t.Fatalf("ended spans = %d, want one startup connection span", len(spans))
+			}
+			span := spans[0]
+			if span.Name() != "db.connect" || span.SpanKind() != trace.SpanKindClient {
+				t.Errorf("span = %q (%v), want db.connect (client)", span.Name(), span.SpanKind())
+			}
+			if status := span.Status(); status.Code != codes.Error || status.Description != "database connection failed" {
+				t.Errorf("span status = %+v, want sanitized connection error", status)
+			}
+			want := []attribute.KeyValue{
+				attribute.String("db.system", backend.system),
+				attribute.String("db.system.name", backend.system),
+				attribute.String("error.type", "database_error"),
+			}
+			attrs := span.Attributes()
+			if len(attrs) != len(want) {
+				t.Errorf("span attributes = %v, want %v", attrs, want)
+			}
+			for _, attr := range want {
+				if !slices.Contains(attrs, attr) {
+					t.Errorf("span attributes missing %v", attr)
+				}
+			}
+			if len(span.Events()) != 0 {
+				t.Error("connection span recorded unexpected events")
+			}
+		})
+	}
+}
 
 func TestRepository(t *testing.T) {
 	for _, backend := range []struct {
