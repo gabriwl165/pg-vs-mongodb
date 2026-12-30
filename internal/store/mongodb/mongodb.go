@@ -6,9 +6,11 @@ import (
 	"strings"
 
 	"github.com/gabriwl165/pg-vs-mongodb/internal/items"
+	"github.com/gabriwl165/pg-vs-mongodb/internal/telemetry"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 )
 
 type Repository struct {
@@ -25,6 +27,12 @@ func Open(ctx context.Context, uri, name string) (*Repository, error) {
 	}
 	client, err := mongo.Connect(opts)
 	if err != nil {
+		return nil, err
+	}
+	if err := telemetry.CheckConnection(ctx, "mongodb", func(ctx context.Context) error {
+		return client.Ping(ctx, readpref.Primary())
+	}); err != nil {
+		_ = client.Disconnect(context.WithoutCancel(ctx))
 		return nil, err
 	}
 	database := client.Database(name)

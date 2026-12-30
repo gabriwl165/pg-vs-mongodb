@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/gabriwl165/pg-vs-mongodb/internal/items"
+	"github.com/gabriwl165/pg-vs-mongodb/internal/telemetry"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -20,6 +21,10 @@ var _ items.Repository = (*Repository)(nil)
 func Open(ctx context.Context, dsn string) (*Repository, error) {
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
+		return nil, err
+	}
+	if err := telemetry.CheckConnection(ctx, "postgresql", pool.Ping); err != nil {
+		pool.Close()
 		return nil, err
 	}
 	// A transaction-scoped advisory lock serializes concurrent schema bootstrap.
