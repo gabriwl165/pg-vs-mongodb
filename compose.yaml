@@ -39,9 +39,9 @@ services:
 
   items-postgres:
     <<: *items
+    command: ["--backend=postgres"]
     environment:
       <<: *items-env
-      DB_BACKEND: postgres
       POSTGRES_DSN: postgres://items:items@postgres:5432/items?sslmode=disable
     depends_on:
       postgres:
@@ -53,9 +53,9 @@ services:
 
   items-mongodb:
     <<: *items
+    command: ["--backend=mongodb"]
     environment:
       <<: *items-env
-      DB_BACKEND: mongodb
       MONGO_URI: mongodb://mongodb:27017
     depends_on:
       mongodb:
@@ -67,13 +67,22 @@ services:
 
   collector:
     image: otel/opentelemetry-collector-contrib:0.136.0@sha256:45392d534c1edcc809c2d112394029246bc679d2ae5ea7081414a1fc74f2c621
-    command: ["--config=/etc/otelcol-contrib/config.yaml", "--feature-gates=receiver.postgresql.separateSchemaAttr"]
+    # The local Docker socket is typically owned by root and a host-specific group.
+    user: "0:0"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
     environment:
-      POSTGRES_ENDPOINT: postgres:5432
-      MONGODB_ENDPOINT: mongodb:27017
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
       TEMPO_OTLP_ENDPOINT: tempo:4317
     volumes:
       - ./deployments/collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - type: bind
+        source: ${DOCKER_SOCKET_PATH:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       postgres:
         condition: service_healthy

@@ -3,26 +3,31 @@ receivers:
     protocols:
       grpc:
         endpoint: 0.0.0.0:4317
-  postgresql:
-    endpoint: ${env:POSTGRES_ENDPOINT}
-    transport: tcp
-    username: items
-    password: items
-    databases: [items]
+  docker_stats:
+    endpoint: unix:///var/run/docker.sock
+    api_version: "1.44"
     collection_interval: 5s
-    tls:
-      insecure: true
-  mongodb:
-    direct_connection: true
-    hosts:
-      - endpoint: ${env:MONGODB_ENDPOINT}
-    collection_interval: 5s
-    tls:
-      insecure: true
+    excluded_images: ['!/^(docker\.io\/library\/)?(postgres|mongo)(:|@|$)/']
+    container_labels_to_metric_labels:
+      com.docker.compose.project: compose_project
+      com.docker.compose.service: compose_service
+    resource_attributes:
+      container.runtime: {enabled: false}
+      container.id: {enabled: false}
+      container.image.name: {enabled: false}
+      container.name: {enabled: false}
+      container.hostname: {enabled: false}
 
 processors:
   batch:
     timeout: 1s
+  filter/database_containers:
+    error_mode: propagate
+    metrics:
+      metric:
+        - 'name != "container.cpu.utilization" and name != "container.memory.usage.total"'
+        - 'resource.attributes["compose_project"] != "${env:COMPOSE_PROJECT_NAME}"'
+        - 'resource.attributes["compose_service"] != "postgres" and resource.attributes["compose_service"] != "mongodb"'
 
 exporters:
   prometheus:
@@ -38,8 +43,12 @@ exporters:
 service:
   pipelines:
     metrics:
-      receivers: [otlp, postgresql, mongodb]
+      receivers: [otlp]
       processors: [batch]
+      exporters: [prometheus]
+    metrics/database_containers:
+      receivers: [docker_stats]
+      processors: [filter/database_containers, batch]
       exporters: [prometheus]
     traces:
       receivers: [otlp]

@@ -4,14 +4,16 @@ A Go 1.27 HTTP CRUD API for items. Two instances of the same binary run side by 
 
 ## Run locally
 
-The local stack requires Make, Docker, and Docker Compose v2.
+The local stack requires Make, Docker Engine with API v1.44 or later, and Docker Compose v2.
 
 ```sh
 make run
 python3 scripts/smoke.py
 ```
 
-`make run` builds and starts the full Compose stack in the background with `docker compose up --build -d --wait`. The smoke check uses Python 3 and waits for both APIs to become ready.
+`make run` builds and starts both APIs and the full observability stack in the background. From a stopped stack, `make run pg` starts only the PostgreSQL API on port 8080 and `make run md` starts only the MongoDB API on port 8081. Both database containers run in either mode so Grafana can show their resource usage. Run `docker compose down` before switching if you want only the newly selected API running. The smoke check uses Python 3 and waits for both APIs to become ready.
+
+The OpenTelemetry Collector queries container stats through a local Unix Docker socket. `make run` uses the socket of the active Docker context, including rootless Docker. To override it, set `DOCKER_SOCKET_PATH` to the socket's absolute path. For direct Compose launches, the bind defaults to `/var/run/docker.sock`. Run this stack only where you trust the Collector with Docker daemon access. The read-only bind does not restrict which Docker API requests a process can send.
 
 | Service | Local address |
 | --- | --- |
@@ -62,7 +64,7 @@ The Go module and sum files pin dependencies, and Compose pins the service image
 | Variable | Default or meaning |
 | --- | --- |
 | `HTTP_ADDR` | `:8080` |
-| `DB_BACKEND` | `postgres`. Also accepts `mongodb`. |
+| `DB_BACKEND` | Defaults to `postgres`. Also accepts `mongodb`. An explicit `--backend=postgres` or `--backend=mongodb` takes precedence. |
 | `POSTGRES_DSN` | Required with `postgres`. |
 | `MONGO_URI` | Required with `mongodb`. Use direct `mongodb://` endpoints; `mongodb+srv://` is unsupported. Writes must be acknowledged; `w=0` is rejected. Other acknowledged write settings are preserved. |
 | `MONGO_DATABASE` | `items`. |
@@ -74,7 +76,7 @@ The Go module and sum files pin dependencies, and Compose pins the service image
 docker compose up -d --wait postgres mongodb
 OTEL_SDK_DISABLED=true \
   POSTGRES_DSN='postgres://items:items@127.0.0.1:5432/items?sslmode=disable' \
-  go run ./cmd/items
+  go run ./cmd/items --backend=postgres
 ```
 
 MongoDB supports direct `mongodb://` URIs, including multiple hosts and replica set options. SRV URIs (`mongodb+srv://`) are rejected before DNS resolution because the driver's synchronous SRV lookup cannot respect the application's startup deadline. Supply the deployment's direct host endpoints instead.
@@ -93,10 +95,10 @@ Each repository test skips if its connection variable is absent. The PostgreSQL 
 
 The Go instances export traces and metrics over OTLP gRPC to the Collector. The Collector forwards traces to Tempo and exposes metrics for Prometheus to scrape every five seconds. Grafana provisions the two datasources and the dashboard from files.
 
-- **HTTP server telemetry** uses matched route patterns for span names and metrics. Request counts and latency come from the OpenTelemetry HTTP duration histogram.
-- **Database client telemetry** measures what the Go application experiences. Each repository call creates a client span under its request span and records a duration that includes driver and network work and, for lists, result decoding. It records bounded operation and database-system labels. The repository instrumentation emits no query text, documents, or item identifiers.
-- **Database server metrics** come from the Collector's PostgreSQL and MongoDB receivers. These poll server statistics such as PostgreSQL backends, MongoDB connections, and MongoDB operation counts. They include activity by other clients and continue to be collected when the API is idle. These server measurements are sampled independently of request traces.
+- **HTTP p95 and p99** show response latency by API service across the item routes, using the OpenTelemetry HTTP duration histogram.
+- **Database container CPU and RAM** come from Docker Stats and are labeled by Compose service. CPU is shown as a percentage of one core. RAM shows bytes in use excluding cache.
+- **Database connection traces** are available through the dashboard link to Tempo Explore. Each API emits a `db.connect` client span for its first database ping, before schema or collection setup. Request traces still include child database spans for repository calls.
 
-The smoke test exercises both APIs, generates traffic across scrapes, and verifies all seven provisioned dashboard queries through Grafana. It also sends a W3C `traceparent` to each API and checks in Tempo that the HTTP span has the expected incoming parent and that the database span is its child. It prints the trace IDs. To open a trace manually, select the Tempo datasource in Grafana Explore, choose the Trace ID query type, and paste one of those IDs. Dashboard rates require traffic and at least two scrapes.
+The smoke test exercises both APIs, generates traffic across scrapes, and verifies the four dashboard queries through Grafana. It checks a completed database startup connection span for each API and sends a W3C `traceparent` to verify each HTTP span and its child database operation span in Tempo. The script prints the trace IDs, which you can open in Grafana Explore using the Tempo datasource and the Trace ID query type.
 
 The source is organized into `cmd/items` for the executable, `internal` for the API and repositories, `api` for the contract, and `deployments` for telemetry configuration.

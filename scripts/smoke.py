@@ -15,6 +15,13 @@ APPS = {
     "items-postgres": os.getenv("ITEMS_POSTGRES_URL", "http://127.0.0.1:8080"),
     "items-mongodb": os.getenv("ITEMS_MONGODB_URL", "http://127.0.0.1:8081"),
 }
+DATABASES = {"items-postgres": "postgresql", "items-mongodb": "mongodb"}
+DASHBOARD_SERIES = {
+    "HTTP p95 latency": ("service_name", set(APPS)),
+    "HTTP p99 latency": ("service_name", set(APPS)),
+    "Database CPU": ("compose_service", {"postgres", "mongodb"}),
+    "Database RAM": ("compose_service", {"postgres", "mongodb"}),
+}
 GRAFANA = os.getenv("GRAFANA_URL", "http://127.0.0.1:3000").rstrip("/")
 USER = os.getenv("GRAFANA_USER", "admin")
 PASSWORD = os.getenv("GRAFANA_PASSWORD", "admin")
@@ -110,25 +117,16 @@ def dashboard_queries(dashboard):
     # Produce traffic across scrapes so rate queries have a positive delta.
     for url in APPS.values():
         request(url, "/items?limit=1")
+    panels = {panel["title"]: panel["targets"] for panel in dashboard["panels"]}
+    require(len(dashboard["panels"]) == len(DASHBOARD_SERIES)
+            and panels.keys() == DASHBOARD_SERIES.keys(), "unexpected dashboard panels")
     evidence = {}
-    for panel in dashboard["panels"]:
-        count = 0
-        for target in panel["targets"]:
-            series = query(target["expr"])
-            if panel["id"] == 1:
-                present = {sample["metric"].get("service_name") for sample in series
-                           if float(sample["value"][1]) > 0}
-                require(set(APPS) <= present, f"missing positive HTTP rates: {present}")
-            if panel["id"] == 4:
-                present = {sample["metric"].get("db_system_name") for sample in series}
-                require({"postgresql", "mongodb"} <= present, f"missing DB client latencies: {present}")
-            if panel["id"] in (5, 6):
-                require(any(float(sample["value"][1]) > 0 for sample in series),
-                        f"no positive server connections for {panel['title']}")
-            require(series, f"no finite samples for {panel['title']}")
-            count += len(series)
-        evidence[panel["title"]] = count
-    require(len(evidence) >= 7, "expected seven provisioned dashboard panels")
+    for title, (label, expected) in DASHBOARD_SERIES.items():
+        require(len(panels[title]) == 1, f"{title}: expected one query")
+        series = query(panels[title][0]["expr"])
+        present = {sample["metric"].get(label) for sample in series}
+        require(present == expected, f"{title}: expected {expected}, got {present}")
+        evidence[title] = len(series)
     return evidence
 
 
@@ -154,12 +152,16 @@ def attribute(obj, key):
                  if attr["key"] == key), None)
 
 
-def verify_trace(service, trace_id):
+def trace_spans(service, trace_id):
     result = grafana(PROXY + f"tempo/api/traces/{trace_id}")
-    spans = [span for batch in result.get("batches", [])
-             if attribute(batch["resource"], "service.name") == service
-             for scope in batch["scopeSpans"] for span in scope["spans"]]
-    system = {"items-postgres": "postgresql", "items-mongodb": "mongodb"}[service]
+    return [span for batch in result.get("batches", [])
+            if attribute(batch["resource"], "service.name") == service
+            for scope in batch["scopeSpans"] for span in scope["spans"]]
+
+
+def verify_trace(service, trace_id):
+    spans = trace_spans(service, trace_id)
+    system = DATABASES[service]
     remote_parent = base64.b64encode(bytes.fromhex(PARENT)).decode()
     for server in spans:
         if (server["kind"] == "SPAN_KIND_SERVER" and server["name"] == "GET /items/{id}"
@@ -170,6 +172,21 @@ def verify_trace(service, trace_id):
                    and attribute(span, "db.operation.name") == "get" for span in spans):
                 return
     raise RuntimeError(f"expected linked HTTP and {system} client spans in trace {trace_id}")
+
+
+def verify_connection_trace(service):
+    system = DATABASES[service]
+    traceql = f'{{ resource.service.name = "{service}" && name = "db.connect" }}'
+    search = grafana(PROXY + "tempo/api/search?" + urlencode({"q": traceql}))
+    for match in search.get("traces", []):
+        trace_id = match["traceID"]
+        for span in trace_spans(service, trace_id):
+            if (span["name"] == "db.connect" and span["kind"] == "SPAN_KIND_CLIENT"
+                    and attribute(span, "db.system.name") == system
+                    and span.get("status", {}).get("code") != "STATUS_CODE_ERROR"
+                    and int(span["endTimeUnixNano"]) > int(span["startTimeUnixNano"])):
+                return trace_id
+    raise RuntimeError(f"expected a completed {system} startup connection span")
 
 
 def main():
@@ -188,6 +205,8 @@ def main():
     for service, trace_id in traces.items():
         wait_for(service + " trace", lambda: verify_trace(service, trace_id))
         print(f"{service}: Tempo trace {trace_id} contains linked HTTP and DB spans", flush=True)
+        connection = wait_for(service + " startup trace", lambda: verify_connection_trace(service))
+        print(f"{service}: Tempo trace {connection} contains a timed startup connection span", flush=True)
 
 
 if __name__ == "__main__":
